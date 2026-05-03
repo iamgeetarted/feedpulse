@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "feedpulse"
+version = "1.0.0"
+description = "Real-time RSS/Atom feed monitor with a live Rich dashboard and AI summaries"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name = "iamgeetarted", email = "marktimothydorsey@gmail.com"}]
+keywords = ["rss", "atom", "feed", "monitor", "async", "rich", "ai", "terminal"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "rich>=12.0",
+    "httpx>=0.27",
+    "anthropic>=0.20.0",
+]
+
+[project.scripts]
+feedpulse = "feedpulse.cli:entry_point"
+
+[project.urls]
+Homepage = "https://github.com/iamgeetarted/feedpulse"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
