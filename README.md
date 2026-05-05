@@ -6,6 +6,46 @@
 
 ---
 
+## What's New in v1.2.0
+
+### New-item detection — `[NEW]` badges
+feedpulse now tracks every GUID it has seen (in `~/.feedpulse/seen.json`). Items that have never been shown before get a green **[NEW]** badge in both `fetch` and `watch` mode. The status bar shows the total count of new items at a glance.
+
+```bash
+feedpulse fetch
+# ╭─ feedpulse ─────────────────────────────────╮
+# │ hn   [NEW] Ask HN: How do you do X?   2m ago │
+# │ hn          Show HN: My side project   1h ago │
+# │ ars  [NEW] New chip benchmark leaks   5m ago  │
+# ╰─────────────────────────────────────────────╯
+#   3 feeds  25 items  2 new
+```
+
+### Keyword filtering — `--keyword`
+Pass a comma-separated list of keywords to `fetch` or `watch`. Only matching items are shown, and matching titles are highlighted in amber. Perfect for tracking specific topics across many feeds.
+
+```bash
+feedpulse fetch --keyword "python,security"
+feedpulse watch --keyword "AI,LLM,GPT" --interval 60
+```
+
+### Export command — `feedpulse export`
+Dump all current feed items to JSON, CSV, or Markdown with one command. Pipe to files, spreadsheets, or CI reports.
+
+```bash
+# JSON (default)
+feedpulse export > items.json
+
+# CSV for pandas / spreadsheets
+feedpulse export --format csv --output items.csv
+
+# Markdown digest
+feedpulse export --format markdown > DIGEST.md
+feedpulse export --format markdown --output digest.md
+```
+
+---
+
 ## Breakthrough techniques
 
 | Technique | Where |
@@ -58,39 +98,41 @@ feedpulse list
 
 ```bash
 feedpulse fetch
-feedpulse fetch --limit 5    # 5 items per feed
+feedpulse fetch --limit 5              # 5 items per feed
+feedpulse fetch --keyword "python"     # only python-related items
 ```
 
 ```
 ╭─ feedpulse ──────────────────────────────────────────────────────────────────╮
 │ Feed          Title                                              Age      ms  │
-│ hn            Ask HN: What's your current side project?        2h ago   312  │
+│ hn   [NEW]    Ask HN: What's your current side project?        2m ago   312  │
 │ hn            Show HN: I built a tool that…                    3h ago        │
-│ ars           Mars sample return mission gets a new timeline   1h ago   289  │
+│ ars  [NEW]    Mars sample return mission gets a new timeline   1h ago   289  │
 │ register      UK fintech startup raises £40M Series B          4h ago   401  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-  3 feeds  25 items fetched
+  3 feeds  25 items fetched  2 new
 ```
 
 ### Live dashboard (auto-refreshing)
 
 ```bash
-feedpulse watch                  # refresh every 60s (default)
-feedpulse watch --interval 120   # refresh every 2 minutes
-feedpulse watch --limit 8        # show 8 items per feed
+feedpulse watch                          # refresh every 60s (default)
+feedpulse watch --interval 120           # refresh every 2 minutes
+feedpulse watch --limit 8                # show 8 items per feed
+feedpulse watch --keyword "AI,security"  # highlight matching items only
 ```
 
-The dashboard is a full-screen Rich `Live` layout that updates the table in place every second and re-fetches feeds on the configured interval. Press `Ctrl-C` to exit.
+The dashboard is a full-screen Rich `Live` layout that updates the table in place every second and re-fetches feeds on the configured interval. New items since the last run are badged **[NEW]** in green. Press `Ctrl-C` to exit.
 
 ```
 ╭─ feedpulse  live feed monitor ───────────────────────────────────────────────╮
 │ Feed          Title                                              Age      ms  │
-│ ars           New GPU benchmark results leak ahead of launch   12m ago  301  │
+│ ars  [NEW]    New GPU benchmark results leak ahead of launch   12m ago  301  │
 │ hn            Ask HN: Best resources for learning compilers?   34m ago  289  │
 │ hn            OpenAI announces new API pricing                 55m ago       │
 │ register      Chip shortage easing say analysts                1h ago   412  │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-  3 feeds OK  25 items  refreshed 8s ago
+  3 feeds OK  25 items  1 new  refreshed 8s ago
 ```
 
 ### AI summary of an article
@@ -115,6 +157,19 @@ unoptimised drivers and may not represent final retail performance.
 
 The summary is streamed token-by-token using `client.messages.stream()`.
 
+### Export items
+
+```bash
+# JSON array of all items
+feedpulse export --format json > items.json
+
+# CSV (feed, title, link, summary, published, is_new)
+feedpulse export --format csv --output items.csv
+
+# Markdown digest with hyperlinked titles
+feedpulse export --format markdown > DIGEST.md
+```
+
 ### Remove a feed
 
 ```bash
@@ -126,7 +181,7 @@ feedpulse remove https://news.ycombinator.com/rss
 
 ## Configuration
 
-Feeds are stored in `~/.feedpulse/feeds.json`. No cloud, no accounts.
+Feeds are stored in `~/.feedpulse/feeds.json`. Seen item GUIDs are tracked in `~/.feedpulse/seen.json`. No cloud, no accounts.
 
 ---
 
@@ -143,13 +198,14 @@ pytest tests/
 
 ```
 feedpulse/
-  models.py      — FeedConfig, FeedItem, FetchResult dataclasses
+  models.py      — FeedConfig, FeedItem (+ is_new flag), FetchResult dataclasses
   parser.py      — zero-dependency RSS 2.0 + Atom 1.0 XML parser
   fetcher.py     — asyncio + httpx.AsyncClient, Semaphore concurrency
-  storage.py     — ~/.feedpulse/feeds.json persistence
-  dashboard.py   — Rich Live layout + async watch loop
+  storage.py     — feeds.json + seen.json persistence, mark_seen()
+  dashboard.py   — Rich Live layout, [NEW] badges, keyword highlight
+  exporter.py    — JSON / CSV / Markdown serialisers
   summarizer.py  — Claude Haiku streaming summarisation
-  cli.py         — argparse CLI entry point
+  cli.py         — argparse CLI entry point (add/remove/list/fetch/watch/summarize/export)
 ```
 
 ---

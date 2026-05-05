@@ -24,6 +24,7 @@ class FeedItem:
     summary: str
     published: datetime | None
     feed_name: str
+    is_new: bool = False
 
 
 @dataclass

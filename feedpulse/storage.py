@@ -1,14 +1,15 @@
-"""Persist feed configuration to ~/.feedpulse/feeds.json."""
+"""Persist feed configuration and seen-item GUIDs to ~/.feedpulse/."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from .models import FeedConfig
+from .models import FeedConfig, FeedItem
 
 DATA_DIR = Path.home() / ".feedpulse"
 _FEEDS_FILE = DATA_DIR / "feeds.json"
+_SEEN_FILE = DATA_DIR / "seen.json"
 
 
 def _ensure() -> None:
@@ -16,6 +17,8 @@ def _ensure() -> None:
     if not _FEEDS_FILE.exists():
         _FEEDS_FILE.write_text("[]")
 
+
+# ── Feed CRUD ───────────────────────────────────────────────────────────────
 
 def load_feeds() -> list[FeedConfig]:
     """Return all configured feeds."""
@@ -60,3 +63,32 @@ def _infer_name(url: str) -> str:
         return host.removeprefix("www.").split(".")[0]
     except Exception:
         return url[:30]
+
+
+# ── Seen-item tracking ───────────────────────────────────────────────────────
+
+def load_seen() -> set[str]:
+    """Return the set of all previously seen item GUIDs."""
+    _ensure()
+    if not _SEEN_FILE.exists():
+        return set()
+    try:
+        return set(json.loads(_SEEN_FILE.read_text()))
+    except Exception:
+        return set()
+
+
+def save_seen(guids: set[str]) -> None:
+    """Persist the full set of seen GUIDs (keeps at most 10 000 entries)."""
+    _ensure()
+    capped = list(guids)[-10_000:]
+    _SEEN_FILE.write_text(json.dumps(capped))
+
+
+def mark_seen(items: list[FeedItem]) -> None:
+    """Persist GUIDs of *items* and mutate each item's ``is_new`` flag."""
+    seen = load_seen()
+    for item in items:
+        item.is_new = item.guid not in seen
+    new_guids = {item.guid for item in items}
+    save_seen(seen | new_guids)

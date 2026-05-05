@@ -10,6 +10,12 @@ from .fetcher import fetch_all
 from .storage import add_feed, load_feeds, remove_feed
 
 
+def _parse_keywords(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [k.strip() for k in raw.split(",") if k.strip()]
+
+
 def _cmd_add(args: argparse.Namespace) -> None:
     try:
         cfg = add_feed(args.url, name=args.name)
@@ -44,7 +50,8 @@ def _cmd_fetch(args: argparse.Namespace) -> None:
         print("No feeds configured. Run: feedpulse add <url>")
         return
     results = fetch_all(feeds, timeout=args.timeout)
-    print_results(results, max_items=args.limit)
+    keywords = _parse_keywords(args.keyword)
+    print_results(results, max_items=args.limit, keywords=keywords)
 
 
 def _cmd_watch(args: argparse.Namespace) -> None:
@@ -54,7 +61,8 @@ def _cmd_watch(args: argparse.Namespace) -> None:
     if not feeds:
         print("No feeds configured. Run: feedpulse add <url>")
         return
-    watch(feeds, interval=args.interval, max_items=args.limit)
+    keywords = _parse_keywords(args.keyword)
+    watch(feeds, interval=args.interval, max_items=args.limit, keywords=keywords)
 
 
 def _cmd_summarize(args: argparse.Namespace) -> None:
@@ -68,7 +76,6 @@ def _cmd_summarize(args: argparse.Namespace) -> None:
 
     results = fetch_all(feeds, timeout=args.timeout)
 
-    # Flatten items into a numbered list
     all_items = [item for r in results for item in r.items]
     if not all_items:
         print("No items fetched.")
@@ -81,9 +88,35 @@ def _cmd_summarize(args: argparse.Namespace) -> None:
             sys.exit(1)
         summarize(all_items[idx])
     else:
-        # Show numbered list so user can pick
         print_results(results, max_items=args.limit)
         print("\nRun `feedpulse summarize <N>` to summarise item N.")
+
+
+def _cmd_export(args: argparse.Namespace) -> None:
+    """Export all feed items to JSON, CSV, or Markdown."""
+    from .exporter import to_csv, to_json, to_markdown
+
+    feeds = load_feeds()
+    if not feeds:
+        print("No feeds configured.", file=sys.stderr)
+        sys.exit(1)
+
+    results = fetch_all(feeds, timeout=args.timeout)
+
+    fmt = args.format
+    if fmt == "json":
+        output = to_json(results)
+    elif fmt == "csv":
+        output = to_csv(results)
+    else:
+        output = to_markdown(results, max_items=args.limit)
+
+    if args.output:
+        from pathlib import Path
+        Path(args.output).write_text(output, encoding="utf-8")
+        print(f"Exported {fmt} → {args.output}")
+    else:
+        print(output, end="")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -97,8 +130,13 @@ examples:
   feedpulse add https://feeds.arstechnica.com/arstechnica/index
   feedpulse list
   feedpulse fetch
+  feedpulse fetch --keyword "security,python"
   feedpulse watch --interval 120
+  feedpulse watch --keyword "AI,LLM" --interval 60
   feedpulse summarize 3
+  feedpulse export --format json > items.json
+  feedpulse export --format csv  --output items.csv
+  feedpulse export --format markdown > DIGEST.md
 """,
     )
     parser.add_argument("--version", action="version", version=f"feedpulse {__version__}")
@@ -120,6 +158,10 @@ examples:
     p_fetch.add_argument("--limit", type=int, default=10, metavar="N",
                          help="Max items per feed to display (default: 10)")
     p_fetch.add_argument("--timeout", type=float, default=15.0, metavar="SECS")
+    p_fetch.add_argument(
+        "--keyword", "-k", default=None, metavar="WORDS",
+        help="Comma-separated keywords to filter/highlight (e.g. 'python,security')",
+    )
     p_fetch.set_defaults(func=_cmd_fetch)
 
     p_watch = sub.add_parser("watch", help="Live Rich dashboard — polls all feeds")
@@ -127,6 +169,10 @@ examples:
                          help="Refresh interval in seconds (default: 60)")
     p_watch.add_argument("--limit", type=int, default=5, metavar="N",
                          help="Max items per feed to display (default: 5)")
+    p_watch.add_argument(
+        "--keyword", "-k", default=None, metavar="WORDS",
+        help="Comma-separated keywords to filter/highlight (e.g. 'python,security')",
+    )
     p_watch.set_defaults(func=_cmd_watch)
 
     p_sum = sub.add_parser("summarize", help="AI summary of a feed item (requires ANTHROPIC_API_KEY)")
@@ -135,6 +181,22 @@ examples:
     p_sum.add_argument("--limit", type=int, default=10, metavar="N")
     p_sum.add_argument("--timeout", type=float, default=15.0, metavar="SECS")
     p_sum.set_defaults(func=_cmd_summarize)
+
+    p_exp = sub.add_parser("export", help="Export feed items to JSON, CSV, or Markdown")
+    p_exp.add_argument(
+        "--format", "-f",
+        choices=["json", "csv", "markdown"],
+        default="json",
+        help="Output format (default: json)",
+    )
+    p_exp.add_argument(
+        "--output", "-o", default=None, metavar="FILE",
+        help="Write to FILE instead of stdout",
+    )
+    p_exp.add_argument("--limit", type=int, default=20, metavar="N",
+                       help="Max items per feed in Markdown export (default: 20)")
+    p_exp.add_argument("--timeout", type=float, default=15.0, metavar="SECS")
+    p_exp.set_defaults(func=_cmd_export)
 
     args = parser.parse_args(argv)
     if not args.command:
