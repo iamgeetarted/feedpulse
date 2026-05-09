@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from . import __version__
+from .cache import cache_stats, clear_cache
 from .fetcher import fetch_all
 from .storage import add_feed, load_feeds, remove_feed
 
@@ -198,11 +199,171 @@ examples:
     p_exp.add_argument("--timeout", type=float, default=15.0, metavar="SECS")
     p_exp.set_defaults(func=_cmd_export)
 
+    p_digest = sub.add_parser(
+        "digest",
+        help="AI-powered digest of all new feed items (requires ANTHROPIC_API_KEY)",
+    )
+    p_digest.add_argument("--limit", type=int, default=20, metavar="N",
+                          help="Max new items to include in digest (default: 20)")
+    p_digest.add_argument("--timeout", type=float, default=15.0, metavar="SECS")
+    p_digest.add_argument("--no-cache", action="store_true", help="Bypass the feed cache")
+    p_digest.set_defaults(func=_cmd_digest)
+
+    p_opml = sub.add_parser("opml", help="Import or export feeds in OPML format")
+    opml_sub = p_opml.add_subparsers(dest="opml_cmd")
+
+    po_export = opml_sub.add_parser("export", help="Export feeds as OPML")
+    po_export.add_argument("--output", "-o", metavar="FILE",
+                           help="Write OPML to FILE (default: stdout)")
+
+    po_import = opml_sub.add_parser("import", help="Import feeds from an OPML file")
+    po_import.add_argument("file", help="OPML file path")
+
+    p_opml.set_defaults(func=_cmd_opml)
+
+    p_cache = sub.add_parser("cache", help="Manage the local feed response cache")
+    cache_sub = p_cache.add_subparsers(dest="cache_cmd")
+    cache_sub.add_parser("stats", help="Show cache size and entry count")
+    cache_sub.add_parser("clear", help="Delete all cached feed responses")
+    p_cache.set_defaults(func=_cmd_cache)
+
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         sys.exit(0)
     args.func(args)
+
+
+def _cmd_digest(args: argparse.Namespace) -> None:
+    """AI-powered daily digest of new feed items, streamed from Claude."""
+    import os
+
+    try:
+        import anthropic
+    except ImportError:
+        print("pip install anthropic  # required for digest", file=sys.stderr)
+        sys.exit(1)
+
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if not api_key:
+        print("Set ANTHROPIC_API_KEY to use 'feedpulse digest'.", file=sys.stderr)
+        sys.exit(1)
+
+    from .dashboard import print_results
+    from .storage import mark_seen
+
+    feeds = load_feeds()
+    if not feeds:
+        print("No feeds configured. Run: feedpulse add <url>", file=sys.stderr)
+        sys.exit(1)
+
+    cache_ttl = 0.0 if args.no_cache else 300.0
+    results = fetch_all(feeds, timeout=args.timeout, cache_ttl=cache_ttl)
+    all_items = [item for r in results for item in r.items]
+    mark_seen(all_items)
+    new_items = [i for i in all_items if i.is_new]
+
+    if not new_items:
+        print("No new items since last fetch. Use --no-cache to force a fresh fetch.")
+        return
+
+    items = new_items[: args.limit]
+    bullet_list = "\n".join(
+        f"- [{i.feed_name}] {i.title}: {i.summary[:200]}"
+        for i in items
+    )
+
+    prompt = (
+        f"Here are {len(items)} new RSS/Atom feed items fetched just now:\n\n"
+        f"{bullet_list}\n\n"
+        "Write a concise daily digest (5-8 sentences) covering the most important "
+        "developments. Group related topics. Highlight anything especially notable for "
+        "software developers or tech practitioners. Start with a one-line headline in bold."
+    )
+
+    from rich.console import Console
+    from rich.rule import Rule
+
+    console = Console()
+    console.print(
+        Rule(f"[bold cyan]feedpulse digest[/bold cyan]  [dim]{len(items)} new items[/dim]")
+    )
+
+    client = anthropic.Anthropic(api_key=api_key)
+    with client.messages.stream(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=450,
+        messages=[{"role": "user", "content": prompt}],
+    ) as stream:
+        for text in stream.text_stream:
+            print(text, end="", flush=True)
+    print("\n")
+
+
+def _cmd_opml(args: argparse.Namespace) -> None:
+    """Import or export feeds in OPML 2.0 format."""
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+
+    subcmd = args.opml_cmd
+    if subcmd is None:
+        print("Usage: feedpulse opml [export|import]", file=sys.stderr)
+        sys.exit(1)
+
+    if subcmd == "export":
+        feeds = load_feeds()
+        lines = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<opml version="2.0">',
+            '  <head><title>feedpulse subscriptions</title></head>',
+            '  <body>',
+        ]
+        for f in feeds:
+            safe_name = f.name.replace('"', "&quot;")
+            safe_url = f.url.replace('"', "&quot;")
+            lines.append(f'    <outline type="rss" text="{safe_name}" xmlUrl="{safe_url}"/>')
+        lines += ["  </body>", "</opml>"]
+        content = "\n".join(lines)
+        if args.output:
+            Path(args.output).write_text(content, encoding="utf-8")
+            print(f"Exported {len(feeds)} feeds to {args.output}")
+        else:
+            print(content)
+
+    elif subcmd == "import":
+        try:
+            tree = ET.parse(args.file)
+        except (FileNotFoundError, ET.ParseError) as exc:
+            print(f"Error reading OPML: {exc}", file=sys.stderr)
+            sys.exit(1)
+        root = tree.getroot()
+        added = skipped = 0
+        for outline in root.iter("outline"):
+            url = outline.get("xmlUrl") or outline.get("url")
+            name = outline.get("text") or outline.get("title")
+            if url:
+                try:
+                    add_feed(url, name=name)
+                    added += 1
+                except ValueError:
+                    skipped += 1
+        print(f"Imported {added} feed(s)  ({skipped} already existed)")
+
+
+def _cmd_cache(args: argparse.Namespace) -> None:
+    """Manage the local feed HTTP cache."""
+    subcmd = args.cache_cmd
+    if subcmd == "stats":
+        stats = cache_stats()
+        print(f"Cache entries : {stats['entries']}")
+        print(f"Cache size    : {stats['size_kb']} KB")
+        print(f"Cache dir     : {__import__('pathlib').Path.home() / '.feedpulse' / 'cache'}")
+    elif subcmd == "clear":
+        n = clear_cache()
+        print(f"Cleared {n} cached response(s).")
+    else:
+        print("Usage: feedpulse cache [stats|clear]", file=sys.stderr)
+        sys.exit(1)
 
 
 def entry_point() -> None:

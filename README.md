@@ -2,6 +2,61 @@
 
 **Real-time RSS/Atom feed monitor — async engine, live Rich dashboard, AI summaries.**
 
+## What's New in v1.3.0
+
+### Feed response cache — `feedpulse cache`
+
+feedpulse now caches raw HTTP responses to `~/.feedpulse/cache/` with a 5-minute TTL. Repeated `fetch` or `watch` calls within the window skip the network entirely, making the dashboard snappy and reducing server load. The `--no-cache` flag on `fetch`, `watch`, and `digest` forces a live pull.
+
+```bash
+feedpulse cache stats   # show entry count + disk usage
+feedpulse cache clear   # wipe all cached responses
+feedpulse fetch --no-cache         # bypass cache for this run
+feedpulse watch --no-cache         # always fetch live
+```
+
+### AI daily digest — `feedpulse digest`
+
+Fetches all new items since the last run, then streams a concise daily digest through Claude Haiku — grouped by topic, with a bold one-line headline. Perfect as a morning briefing. Requires `ANTHROPIC_API_KEY`.
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+feedpulse digest
+feedpulse digest --limit 30   # include up to 30 new items
+feedpulse digest --no-cache   # force fresh fetch before digesting
+```
+
+```
+──────────────── feedpulse digest  14 new items ────────────────
+**AI and Security Dominate This Morning's Tech News**
+
+The most notable development is OpenAI's new API pricing announcement
+(Hacker News), which cuts costs by 40% for GPT-4o — developers are
+already recalculating their budgets. On the security front, The Register
+reports a critical zero-day in a popular VPN client affecting millions.
+Ars Technica covers the new chip benchmarks showing a 35% rasterization
+uplift. Several HN threads discuss the implications of Claude 3.5 Sonnet
+for code generation workflows. Overall a heavy AI/infra news cycle.
+```
+
+### OPML import/export — `feedpulse opml`
+
+Import feed subscriptions from any RSS reader that exports OPML (Feedly, NetNewsWire, NewsBlur, etc.), or export your feedpulse feeds to share with others.
+
+```bash
+# Export your feeds as OPML
+feedpulse opml export                        # stdout
+feedpulse opml export --output feeds.opml   # to file
+
+# Import from another reader's OPML export
+feedpulse opml import feedly-export.opml
+# → Imported 12 feed(s)  (2 already existed)
+```
+
+The exported OPML is valid OPML 2.0 and imports cleanly into Feedly, NetNewsWire, and similar readers.
+
+---
+
 `feedpulse` fetches all your configured feeds concurrently with an async httpx engine, renders results in a live Rich terminal dashboard that auto-refreshes, and lets you stream a Claude AI summary of any article with one command.
 
 ---
@@ -200,12 +255,13 @@ pytest tests/
 feedpulse/
   models.py      — FeedConfig, FeedItem (+ is_new flag), FetchResult dataclasses
   parser.py      — zero-dependency RSS 2.0 + Atom 1.0 XML parser
-  fetcher.py     — asyncio + httpx.AsyncClient, Semaphore concurrency
+  fetcher.py     — asyncio + httpx.AsyncClient, Semaphore concurrency, cache integration
+  cache.py       — disk-based HTTP response cache with TTL (NEW in v1.3)
   storage.py     — feeds.json + seen.json persistence, mark_seen()
   dashboard.py   — Rich Live layout, [NEW] badges, keyword highlight
   exporter.py    — JSON / CSV / Markdown serialisers
   summarizer.py  — Claude Haiku streaming summarisation
-  cli.py         — argparse CLI entry point (add/remove/list/fetch/watch/summarize/export)
+  cli.py         — argparse CLI (add/remove/list/fetch/watch/summarize/export/digest/opml/cache)
 ```
 
 ---

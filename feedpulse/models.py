@@ -35,3 +35,4 @@ class FetchResult:
     items: list[FeedItem] = field(default_factory=list)
     error: str | None = None
     fetch_ms: float = 0.0
+    cached: bool = False
